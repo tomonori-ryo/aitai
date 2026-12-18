@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import {
   claimResponse,
   getQuestion,
+  isNotFound,
   markResponseViewed,
   submitResponseAnswer,
 } from '../api'
@@ -143,8 +144,14 @@ export function QuestionPage({ demo = false }: Props) {
             shownAtRef.current = performance.now()
           }
         }
-      } catch {
-        if (!cancelled) setError('このリンクは見つかりませんでした。')
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            isNotFound(err)
+              ? 'このリンクは期限切れか、存在しないみたい…'
+              : '読み込みに失敗しました。電波のいい所でもう一度開いてね。',
+          )
+        }
       } finally {
         if (!cancelled) setLoading(false)
       }

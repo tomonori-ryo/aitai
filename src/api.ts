@@ -1,4 +1,6 @@
 import type {
+  CreatedQuestion,
+  PublicQuestion,
   QuestionDetail,
   QuestionSummary,
   ResponseRecord,
@@ -6,110 +8,141 @@ import type {
 } from './types'
 import { addQuestionToHistory, updateHistoryLabel } from './utils/history'
 
+/** API エラー（status で「期限切れ」「権限なし」を見分ける） */
+export class ApiError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
+export function isNotFound(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 404
+}
+
+export function isForbidden(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 403
+}
+
+async function request<T>(
+  url: string,
+  init: RequestInit & { json?: unknown; ownerKey?: string } = {},
+  failMessage = '通信に失敗しました',
+): Promise<T> {
+  const { json, ownerKey, headers, ...rest } = init
+  const res = await fetch(url, {
+    ...rest,
+    headers: {
+      ...(json !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(ownerKey ? { 'X-Owner-Key': ownerKey } : {}),
+      ...headers,
+    },
+    body: json !== undefined ? JSON.stringify(json) : rest.body,
+  })
+  if (!res.ok) throw new ApiError(failMessage, res.status)
+  return res.json() as Promise<T>
+}
+
 export async function createQuestion(
   label = '',
   firstPerson = '俺',
-): Promise<QuestionDetail> {
-  const res = await fetch('/api/questions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ label, firstPerson }),
-  })
-  if (!res.ok) throw new Error('作成に失敗しました')
-  const question = (await res.json()) as QuestionDetail
+): Promise<CreatedQuestion> {
+  const question = await request<CreatedQuestion>(
+    '/api/questions',
+    { method: 'POST', json: { label, firstPerson } },
+    '作成に失敗しました',
+  )
   addQuestionToHistory({
     id: question.id,
     label: question.label,
     createdAt: question.createdAt,
+    key: question.ownerKey,
   })
   return question
 }
 
-export async function getQuestion(id: string): Promise<QuestionDetail> {
-  const res = await fetch(`/api/questions/${id}`)
-  if (!res.ok) throw new Error('見つかりませんでした')
-  return res.json()
+/** 回答者向け（一人称だけ） */
+export function getQuestion(id: string): Promise<PublicQuestion> {
+  return request<PublicQuestion>(`/api/questions/${id}`, {}, '見つかりませんでした')
+}
+
+/** 作成者向け（集計つき・キー必須） */
+export function getQuestionDetail(
+  id: string,
+  ownerKey?: string | null,
+): Promise<QuestionDetail> {
+  return request<QuestionDetail>(
+    `/api/questions/${id}/detail`,
+    { ownerKey: ownerKey || undefined },
+    '見つかりませんでした',
+  )
 }
 
 export async function updateQuestionLabel(
   id: string,
   label: string,
+  ownerKey?: string | null,
 ): Promise<QuestionDetail> {
-  const res = await fetch(`/api/questions/${id}/label`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ label }),
-  })
-  if (!res.ok) throw new Error('ラベルの保存に失敗しました')
-  const question = (await res.json()) as QuestionDetail
+  const question = await request<QuestionDetail>(
+    `/api/questions/${id}/label`,
+    { method: 'POST', json: { label }, ownerKey: ownerKey || undefined },
+    'ラベルの保存に失敗しました',
+  )
   updateHistoryLabel(id, question.label || '')
   return question
 }
 
 export async function getQuestionsBatch(
-  ids: string[],
+  items: { id: string; key?: string }[],
 ): Promise<QuestionSummary[]> {
-  const res = await fetch('/api/questions/batch', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ids }),
-  })
-  if (!res.ok) throw new Error('履歴の取得に失敗しました')
-  const data = (await res.json()) as { items: QuestionSummary[] }
+  const data = await request<{ items: QuestionSummary[] }>(
+    '/api/questions/batch',
+    { method: 'POST', json: { items } },
+    '履歴の取得に失敗しました',
+  )
   return data.items
 }
 
-export async function claimResponse(
+export function claimResponse(
   questionId: string,
   responseId?: string | null,
 ): Promise<ResponseRecord> {
-  const res = await fetch(`/api/questions/${questionId}/responses/claim`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ responseId: responseId || undefined }),
-  })
-  if (!res.ok) throw new Error('回答枠の取得に失敗しました')
-  return res.json()
+  return request<ResponseRecord>(
+    `/api/questions/${questionId}/responses/claim`,
+    { method: 'POST', json: { responseId: responseId || undefined } },
+    '回答枠の取得に失敗しました',
+  )
 }
 
-export async function markResponseViewed(
+export function markResponseViewed(
   questionId: string,
   responseId: string,
 ): Promise<ResponseRecord> {
-  const res = await fetch(
+  return request<ResponseRecord>(
     `/api/questions/${questionId}/responses/${responseId}/view`,
     { method: 'POST' },
+    '既読に失敗しました',
   )
-  if (!res.ok) throw new Error('既読に失敗しました')
-  return res.json()
 }
 
-export async function submitResponseAnswer(
+export function submitResponseAnswer(
   questionId: string,
   responseId: string,
   answer: 'yes' | 'no',
   noPressCount = 0,
 ): Promise<ResponseRecord> {
-  const res = await fetch(
+  return request<ResponseRecord>(
     `/api/questions/${questionId}/responses/${responseId}/answer`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ answer, noPressCount }),
-    },
+    { method: 'POST', json: { answer, noPressCount } },
+    '回答の送信に失敗しました',
   )
-  if (!res.ok) throw new Error('回答の送信に失敗しました')
-  return res.json()
 }
 
-export async function getShareInfo(
+export function getShareInfo(
   questionId: string,
   responseId?: string,
 ): Promise<ShareInfo> {
-  const qs = responseId
-    ? `?responseId=${encodeURIComponent(responseId)}`
-    : ''
-  const res = await fetch(`/api/share/${questionId}${qs}`)
-  if (!res.ok) throw new Error('シェア情報が見つかりません')
-  return res.json()
+  const qs = responseId ? `?responseId=${encodeURIComponent(responseId)}` : ''
+  return request<ShareInfo>(`/api/share/${questionId}${qs}`, {}, 'シェア情報が見つかりません')
 }

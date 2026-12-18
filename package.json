@@ -16,6 +16,7 @@
     "@resvg/resvg-js": "^2.6.2",
     "cors": "^2.8.6",
     "express": "^5.2.1",
+    "firebase-admin": "^14.7.0",
     "html-to-image": "^1.11.13",
     "qrcode": "^1.5.4",
     "react": "^19.2.8",

@@ -21,7 +21,11 @@ function readHistory(): HistoryItem[] {
 }
 
 function writeHistory(items: HistoryItem[]) {
-  localStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, 100)))
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, 100)))
+  } catch {
+    // プライベートモード等
+  }
 }
 
 export function getQuestionHistory(): HistoryItem[] {
@@ -32,10 +36,12 @@ export function getQuestionHistory(): HistoryItem[] {
 
 export function addQuestionToHistory(item: HistoryItem) {
   const next = readHistory().filter((h) => h.id !== item.id)
+  const prev = readHistory().find((h) => h.id === item.id)
   next.unshift({
     id: item.id,
-    label: item.label || '',
+    label: item.label || prev?.label || '',
     createdAt: item.createdAt,
+    key: item.key || prev?.key,
   })
   writeHistory(next)
 }
@@ -45,6 +51,11 @@ export function updateHistoryLabel(id: string, label: string) {
     h.id === id ? { ...h, label: label.trim().slice(0, 40) } : h,
   )
   writeHistory(next)
+}
+
+/** この端末に保存されている作成者キー */
+export function getOwnerKey(id: string): string | null {
+  return readHistory().find((h) => h.id === id)?.key ?? null
 }
 
 export function getStoredResponseId(questionId: string): string | null {

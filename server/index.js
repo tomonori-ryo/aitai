@@ -1,112 +1,56 @@
 import { Resvg } from '@resvg/resvg-js'
 import cors from 'cors'
 import express from 'express'
-import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
-import { randomUUID } from 'crypto'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'crypto'
+import fs from 'fs'
+import { createStore, isValidId } from './store.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const dataDir = path.join(__dirname, '..', 'data')
-const questionsDir = path.join(dataDir, 'questions')
-const legacyFile = path.join(dataDir, 'questions.json')
 const PORT = process.env.PORT || 3001
-/** 簡易TTL: 30日以上触っていない質問を掃除 */
-const TTL_MS = 30 * 24 * 60 * 60 * 1000
 
-if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true })
-if (!fs.existsSync(questionsDir)) fs.mkdirSync(questionsDir, { recursive: true })
+const store = await createStore({ dataDir })
 
-/** questionId ごとの更新キュー（同時書き込みで上書きしない） */
-const queues = new Map()
+/* ---------- 作成者キー（登録なしで「自分の質問」を守る合言葉） ---------- */
 
-function enqueue(questionId, task) {
-  const prev = queues.get(questionId) || Promise.resolve()
-  const next = prev
-    .catch(() => undefined)
-    .then(task)
-    .finally(() => {
-      if (queues.get(questionId) === next) queues.delete(questionId)
-    })
-  queues.set(questionId, next)
-  return next
+function newOwnerKey() {
+  return randomBytes(18).toString('base64url')
 }
 
-function questionPath(id) {
-  // path traversal 防止
-  if (!/^[a-zA-Z0-9_-]+$/.test(id)) {
-    throw new Error('invalid_id')
-  }
-  return path.join(questionsDir, `${id}.json`)
+function hashKey(key) {
+  return createHash('sha256').update(String(key)).digest('hex')
 }
 
-function readQuestion(id) {
-  try {
-    const raw = fs.readFileSync(questionPath(id), 'utf-8')
-    return JSON.parse(raw)
-  } catch {
-    return null
-  }
+function ownerKeyFrom(req) {
+  const fromHeader = req.get('x-owner-key')
+  if (typeof fromHeader === 'string' && fromHeader) return fromHeader
+  if (typeof req.body?.key === 'string') return req.body.key
+  return ''
 }
 
-function writeQuestion(question) {
-  const tmp = `${questionPath(question.id)}.tmp`
-  fs.writeFileSync(tmp, JSON.stringify(question, null, 2), 'utf-8')
-  fs.renameSync(tmp, questionPath(question.id))
+/** キーが一致するか。キー導入前に作られた古い質問は誰でも可（後方互換） */
+function isOwner(question, key) {
+  if (!question.ownerKeyHash) return true
+  if (!key) return false
+  const a = Buffer.from(question.ownerKeyHash, 'hex')
+  const b = Buffer.from(hashKey(key), 'hex')
+  return a.length === b.length && timingSafeEqual(a, b)
 }
 
-function touch(question) {
-  question.updatedAt = new Date().toISOString()
+function httpError(code) {
+  const err = new Error(code)
+  err.code = code
+  return err
 }
 
-function deleteQuestionFile(id) {
-  try {
-    fs.unlinkSync(questionPath(id))
-  } catch {
-    // ignore
-  }
-}
-
-function listQuestionIds() {
-  try {
-    return fs
-      .readdirSync(questionsDir)
-      .filter((name) => name.endsWith('.json'))
-      .map((name) => name.replace(/\.json$/, ''))
-  } catch {
-    return []
-  }
-}
-
-/** 旧単一ファイル形式があれば質問ごとに分割して移行 */
-function migrateLegacyIfNeeded() {
-  if (!fs.existsSync(legacyFile)) return
-  try {
-    const legacy = JSON.parse(fs.readFileSync(legacyFile, 'utf-8'))
-    if (!legacy || typeof legacy !== 'object') return
-    for (const [id, question] of Object.entries(legacy)) {
-      if (!question || typeof question !== 'object') continue
-      if (!fs.existsSync(questionPath(id))) {
-        const q = { ...question, id, responses: question.responses || {} }
-        writeQuestion(q)
-      }
-    }
-    fs.renameSync(legacyFile, `${legacyFile}.migrated`)
-  } catch (err) {
-    console.error('legacy migrate failed', err)
-  }
-}
-
-migrateLegacyIfNeeded()
-
-function pruneExpired() {
-  const now = Date.now()
-  for (const id of listQuestionIds()) {
-    const q = readQuestion(id)
-    if (!q) continue
-    const anchor = new Date(q.updatedAt || q.createdAt || 0).getTime()
-    if (now - anchor > TTL_MS) deleteQuestionFile(id)
-  }
+function sendError(res, err) {
+  if (err?.code === 'not_found') return res.status(404).json({ error: 'not_found' })
+  if (err?.code === 'forbidden') return res.status(403).json({ error: 'forbidden' })
+  if (err?.code === 'invalid_id') return res.status(400).json({ error: 'invalid_id' })
+  console.error(err)
+  return res.status(500).json({ error: 'server_error' })
 }
 
 function summaryFirstPerson(question) {
@@ -171,21 +115,6 @@ function publicQuestion(question) {
 }
 
 /**  freshest な状態で質問を更新（追記のみ・他人の response を消さない） */
-function updateQuestion(id, mutator) {
-  return enqueue(id, async () => {
-    const question = readQuestion(id)
-    if (!question) {
-      const err = new Error('not_found')
-      err.code = 'not_found'
-      throw err
-    }
-    if (!question.responses) question.responses = {}
-    const result = mutator(question)
-    touch(question)
-    writeQuestion(question)
-    return result === undefined ? question : result
-  })
-}
 
 function getBaseUrl(req) {
   const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http'
@@ -271,86 +200,113 @@ function buildShareHtml({ pageUrl, ogImage, title, description, result, resultCo
 </html>`
 }
 
+
 const app = express()
+app.set('trust proxy', true)
 app.use(cors())
 app.use(express.json())
 
-app.post('/api/questions', (req, res) => {
-  pruneExpired()
-  const id = randomUUID().slice(0, 8)
-  const label =
-    typeof req.body?.label === 'string' ? req.body.label.trim().slice(0, 40) : ''
-  const firstPersonRaw =
-    typeof req.body?.firstPerson === 'string' ? req.body.firstPerson.trim().slice(0, 10) : ''
-  const firstPerson = firstPersonRaw || '俺'
-  const question = {
-    id,
-    label,
-    firstPerson,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-    responses: {},
-  }
-  writeQuestion(question)
-  res.json(publicQuestion(question))
-})
-
-app.post('/api/questions/batch', (req, res) => {
-  pruneExpired()
-  const ids = Array.isArray(req.body?.ids) ? req.body.ids.slice(0, 50) : []
-  const items = ids
-    .map((id) => {
-      try {
-        return readQuestion(id)
-      } catch {
-        return null
-      }
-    })
-    .filter(Boolean)
-    .map(summarize)
-  res.json({ items })
-})
-
-app.get('/api/questions/:id', (req, res) => {
+app.post('/api/questions', async (req, res) => {
   try {
-    const question = readQuestion(req.params.id)
-    if (!question) return res.status(404).json({ error: 'not_found' })
-    res.json(publicQuestion(question))
-  } catch {
-    res.status(400).json({ error: 'invalid_id' })
-  }
-})
-
-async function handleUpdateLabel(req, res) {
-  try {
+    const id = randomUUID().replaceAll('-', '').slice(0, 10)
+    const ownerKey = newOwnerKey()
     const label =
       typeof req.body?.label === 'string' ? req.body.label.trim().slice(0, 40) : ''
-    const question = await updateQuestion(req.params.id, (q) => {
+    const firstPersonRaw =
+      typeof req.body?.firstPerson === 'string' ? req.body.firstPerson.trim().slice(0, 10) : ''
+    const now = new Date().toISOString()
+    const question = {
+      id,
+      label,
+      firstPerson: firstPersonRaw || '俺',
+      ownerKeyHash: hashKey(ownerKey),
+      createdAt: now,
+      updatedAt: now,
+      responses: {},
+    }
+    await store.create(question)
+    // ownerKey を返すのはこの1回だけ（サーバーにはハッシュしか残さない）
+    res.json({ ...publicQuestion(question), ownerKey })
+  } catch (err) {
+    sendError(res, err)
+  }
+})
+
+/** 送信履歴: [{ id, key }] を受け取り、キーが合うものだけ要約を返す */
+app.post('/api/questions/batch', async (req, res) => {
+  try {
+    const raw = Array.isArray(req.body?.items) ? req.body.items.slice(0, 50) : []
+    const items = await Promise.all(
+      raw.map(async (item) => {
+        const id = typeof item?.id === 'string' ? item.id : ''
+        if (!isValidId(id)) return null
+        const question = await store.get(id)
+        if (!question || !isOwner(question, item?.key)) return null
+        return summarize(question)
+      }),
+    )
+    res.json({ items: items.filter(Boolean) })
+  } catch (err) {
+    sendError(res, err)
+  }
+})
+
+/** 回答者向け: 質問文に必要な情報だけ（集計は返さない） */
+app.get('/api/questions/:id', async (req, res) => {
+  try {
+    if (!isValidId(req.params.id)) throw httpError('invalid_id')
+    const question = await store.get(req.params.id)
+    if (!question) throw httpError('not_found')
+    res.json({ id: question.id, firstPerson: summaryFirstPerson(question) })
+  } catch (err) {
+    sendError(res, err)
+  }
+})
+
+/** 作成者向け: 集計・回答一覧（キー必須） */
+app.get('/api/questions/:id/detail', async (req, res) => {
+  try {
+    if (!isValidId(req.params.id)) throw httpError('invalid_id')
+    const question = await store.get(req.params.id)
+    if (!question) throw httpError('not_found')
+    if (!isOwner(question, ownerKeyFrom(req))) throw httpError('forbidden')
+    res.json(publicQuestion(question))
+  } catch (err) {
+    sendError(res, err)
+  }
+})
+
+/** 作成者向け: ラベル更新（キー必須） */
+app.post('/api/questions/:id/label', async (req, res) => {
+  try {
+    if (!isValidId(req.params.id)) throw httpError('invalid_id')
+    const key = ownerKeyFrom(req)
+    const label =
+      typeof req.body?.label === 'string' ? req.body.label.trim().slice(0, 40) : ''
+    const question = await store.update(req.params.id, (q) => {
+      if (!isOwner(q, key)) throw httpError('forbidden')
       q.label = label
       return q
     })
     res.json(publicQuestion(question))
   } catch (err) {
-    if (err.code === 'not_found') return res.status(404).json({ error: 'not_found' })
-    res.status(400).json({ error: 'invalid_id' })
+    sendError(res, err)
   }
-}
-
-/** 作成者用: 相手向けラベルを更新（POST を正とする。一部環境で PATCH が落ちるため） */
-app.post('/api/questions/:id/label', handleUpdateLabel)
-app.patch('/api/questions/:id', handleUpdateLabel)
+})
 
 /** 回答者用: 既存 responseId があれば返し、なければ新規発行（追記のみ） */
 app.post('/api/questions/:id/responses/claim', async (req, res) => {
   try {
+    if (!isValidId(req.params.id)) throw httpError('invalid_id')
     const requested =
       typeof req.body?.responseId === 'string' ? req.body.responseId.trim() : ''
 
-    const result = await updateQuestion(req.params.id, (question) => {
+    const result = await store.update(req.params.id, (question) => {
       if (requested && question.responses[requested]) {
         return question.responses[requested]
       }
-      const responseId = randomUUID().slice(0, 10)
+      if (Object.keys(question.responses).length >= 500) throw httpError('forbidden')
+      const responseId = randomUUID().replaceAll('-', '').slice(0, 12)
       const response = {
         id: responseId,
         status: 'pending',
@@ -361,37 +317,21 @@ app.post('/api/questions/:id/responses/claim', async (req, res) => {
         noPressCount: 0,
         responseMs: null,
       }
-      // 既存 responses は触らず追記のみ
       question.responses[responseId] = response
       return response
     })
     res.json(result)
   } catch (err) {
-    if (err.code === 'not_found') return res.status(404).json({ error: 'not_found' })
-    res.status(400).json({ error: 'invalid_id' })
-  }
-})
-
-app.get('/api/questions/:id/responses/:responseId', (req, res) => {
-  try {
-    const question = readQuestion(req.params.id)
-    const response = question?.responses?.[req.params.responseId]
-    if (!response) return res.status(404).json({ error: 'not_found' })
-    res.json(response)
-  } catch {
-    res.status(400).json({ error: 'invalid_id' })
+    sendError(res, err)
   }
 })
 
 app.post('/api/questions/:id/responses/:responseId/view', async (req, res) => {
   try {
-    const result = await updateQuestion(req.params.id, (question) => {
+    if (!isValidId(req.params.id)) throw httpError('invalid_id')
+    const result = await store.update(req.params.id, (question) => {
       const response = question.responses[req.params.responseId]
-      if (!response) {
-        const err = new Error('not_found')
-        err.code = 'not_found'
-        throw err
-      }
+      if (!response) throw httpError('not_found')
       if (!response.viewedAt && response.status !== 'answered') {
         response.viewedAt = new Date().toISOString()
       }
@@ -399,25 +339,21 @@ app.post('/api/questions/:id/responses/:responseId/view', async (req, res) => {
     })
     res.json(result)
   } catch (err) {
-    if (err.code === 'not_found') return res.status(404).json({ error: 'not_found' })
-    res.status(400).json({ error: 'invalid_id' })
+    sendError(res, err)
   }
 })
 
 app.post('/api/questions/:id/responses/:responseId/answer', async (req, res) => {
   try {
+    if (!isValidId(req.params.id)) throw httpError('invalid_id')
     const answer = req.body?.answer
     if (answer !== 'yes' && answer !== 'no') {
       return res.status(400).json({ error: 'invalid_answer' })
     }
 
-    const result = await updateQuestion(req.params.id, (question) => {
+    const result = await store.update(req.params.id, (question) => {
       const response = question.responses[req.params.responseId]
-      if (!response) {
-        const err = new Error('not_found')
-        err.code = 'not_found'
-        throw err
-      }
+      if (!response) throw httpError('not_found')
       // 二重回答は上書きせず既存を返す
       if (response.status === 'answered') return response
 
@@ -429,21 +365,20 @@ app.post('/api/questions/:id/responses/:responseId/answer', async (req, res) => 
       response.status = 'answered'
       response.answer = answer
       response.answeredAt = now.toISOString()
-      response.noPressCount = Number(req.body?.noPressCount) || 0
+      response.noPressCount = Math.min(100000, Math.max(0, Number(req.body?.noPressCount) || 0))
       response.responseMs = Math.max(0, now.getTime() - start.getTime())
       if (!response.viewedAt) response.viewedAt = response.answeredAt
       return response
     })
     res.json(result)
   } catch (err) {
-    if (err.code === 'not_found') return res.status(404).json({ error: 'not_found' })
-    res.status(400).json({ error: 'invalid_id' })
+    sendError(res, err)
   }
 })
 
-app.get('/api/share/:questionId', (req, res) => {
+app.get('/api/share/:questionId', async (req, res) => {
   try {
-    const question = readQuestion(req.params.questionId)
+    const question = await store.get(req.params.questionId)
     if (!question) return res.status(404).json({ error: 'not_found' })
 
     const responseId = req.query.responseId
@@ -479,9 +414,9 @@ app.get('/api/share/:questionId', (req, res) => {
   }
 })
 
-app.get('/api/og/:questionId.png', (req, res) => {
+app.get('/api/og/:questionId.png', async (req, res) => {
   try {
-    const question = readQuestion(req.params.questionId)
+    const question = await store.get(req.params.questionId)
     if (!question) return res.status(404).json({ error: 'not_found' })
 
     const responseId = req.query.responseId
@@ -525,7 +460,7 @@ app.get('/api/og/:questionId.png', (req, res) => {
   }
 })
 
-app.get('/s/:questionId', (req, res, next) => {
+app.get('/s/:questionId', async (req, res, next) => {
   const ua = String(req.headers['user-agent'] || '')
   const isBot =
     /bot|crawl|spider|slurp|facebookexternalhit|Twitterbot|linkedinbot|embedly|quora|pinterest|redditbot|Applebot|Discordbot|TelegramBot|WhatsApp|Line\//i.test(
@@ -535,7 +470,7 @@ app.get('/s/:questionId', (req, res, next) => {
 
   let question
   try {
-    question = readQuestion(req.params.questionId)
+    question = await store.get(req.params.questionId)
   } catch {
     return next()
   }

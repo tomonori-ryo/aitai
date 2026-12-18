@@ -63,7 +63,17 @@ export type HistoryItem = {
   id: string
   label: string
   createdAt: string
+  /** 作成者キー（自分用リンクの合言葉）。古い履歴には無い */
+  key?: string
 }
+
+/** 回答者向けに公開される質問情報 */
+export type PublicQuestion = {
+  id: string
+  firstPerson: string
+}
+
+export type CreatedQuestion = QuestionDetail & { ownerKey: string }
 
 export function formatSpeedLabel(responseMs: number | null): string {
   if (responseMs == null) return 'タイム不明'

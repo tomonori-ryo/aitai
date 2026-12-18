@@ -16,6 +16,10 @@ data/*.json.migrated
 data/questions/
 !data/.gitkeep
 
+# Firebase のサービスアカウント鍵（絶対にコミットしない）
+*serviceAccount*.json
+*-firebase-adminsdk-*.json
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

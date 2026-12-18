@@ -25,7 +25,9 @@ export function HistoryPage() {
       }
 
       try {
-        const summaries = await getQuestionsBatch(history.map((h) => h.id))
+        const summaries = await getQuestionsBatch(
+          history.map((h) => ({ id: h.id, key: h.key })),
+        )
         const byId = new Map(summaries.map((s) => [s.id, s]))
         const next: Row[] = history
           .map((h) => {
@@ -61,7 +63,7 @@ export function HistoryPage() {
         <p className="brand">俺に会いたい？</p>
         <h1 className="history-title">送信履歴</h1>
         <p className="history-copy">
-          この端末で作った質問の一覧です。サーバーには作成者情報は保存していません。
+          この端末で作った質問の一覧です。別の端末で作った質問は、そのとき保存した「自分用リンク」から開いてね。
         </p>
 
         <Link className="btn-primary history-create" to="/?create=1">

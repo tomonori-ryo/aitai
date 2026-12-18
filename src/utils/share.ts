@@ -12,7 +12,7 @@ export async function startCreateInviteFlow(
   firstPerson = DEFAULT_FIRST_PERSON,
 ): Promise<void> {
   const question = await createQuestion(label, firstPerson)
-  navigate(`/watch/${question.id}`)
+  navigate(`/watch/${question.id}?new=1`)
 }
 
 export function getSharePageUrl(questionId: string, responseId?: string): string {
@@ -28,6 +28,24 @@ export function getCreateUrl(): string {
 
 export function getQuestionUrl(questionId: string): string {
   return `${window.location.origin}/q/${questionId}`
+}
+
+/** 作成者だけが結果を見られる「自分用リンク」 */
+export function getOwnerUrl(questionId: string, ownerKey?: string | null): string {
+  const base = `${window.location.origin}/watch/${questionId}`
+  return ownerKey ? `${base}?k=${encodeURIComponent(ownerKey)}` : base
+}
+
+/** 自分用リンクを自分のLINEに送っておく */
+export function lineSelfNoteUrl(ownerUrl: string, firstPerson = DEFAULT_FIRST_PERSON): string {
+  const text = `【自分用・人に送らないで】「${questionTitle(firstPerson)}」の結果はここから見られます\n${ownerUrl}`
+  return `https://line.me/R/msg/text/?${encodeURIComponent(text)}`
+}
+
+/** 質問リンクを相手にLINEで送る */
+export function lineInviteUrl(questionUrl: string, firstPerson = DEFAULT_FIRST_PERSON): string {
+  const text = `${questionTitle(firstPerson)}\n${questionUrl}`
+  return `https://line.me/R/msg/text/?${encodeURIComponent(text)}`
 }
 
 export function twitterIntentUrl(
