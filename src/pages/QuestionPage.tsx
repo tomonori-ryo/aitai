@@ -522,7 +522,7 @@ export function QuestionPage({ demo = false }: Props) {
 
             {fleeCount > 0 && !pleadOpen && !catchable && (
               <p className="no-hint">
-                NOチャレンジ {fleeCount}回目（0.1%／{FLEE_GUARANTEE_AT}回で確定）
+                NOチャレンジ {fleeCount}回目
               </p>
             )}
             {noStage > 0 && !pleadOpen && (
