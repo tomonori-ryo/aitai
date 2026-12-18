@@ -4,7 +4,6 @@ import { getShareInfo } from '../api'
 import { SharePanel } from '../components/SharePanel'
 import type { ShareInfo } from '../types'
 import { questionTitle } from '../utils/firstPerson'
-import { startCreateInviteFlow } from '../utils/share'
 import './SharePage.css'
 
 export function SharePage() {
@@ -104,7 +103,7 @@ export function SharePage() {
             disabled={creating}
             onClick={() => {
               setCreating(true)
-              void startCreateInviteFlow(navigate).catch(() => setCreating(false))
+              navigate('/')
             }}
           >
             {creating ? 'つくってる…' : '質問をつくってみる'}

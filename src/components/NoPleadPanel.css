@@ -140,3 +140,46 @@
     transform: translateY(2px);
   }
 }
+
+/* ---- パネル内でNOが逃げる ---- */
+.no-plead-no.is-dodging {
+  position: relative;
+  z-index: 2;
+  transition: transform 0.12s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.no-plead-quip {
+  margin: 0.7rem 0 0;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #c45a6a;
+  animation: no-plead-line-pop 0.28s ease both;
+}
+
+.no-plead-quip.is-trapped {
+  font-family: 'Mochiy Pop One', sans-serif;
+  font-weight: 400;
+  font-size: 1.05rem;
+  color: #e11d48;
+  animation: no-plead-trapped 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+/* 罠中はアニメーションなしで入れ替える（こっそり） */
+.no-plead-soft.is-real-no,
+.no-plead-no.is-decoy {
+  transition: none;
+}
+
+@keyframes no-plead-trapped {
+  0% {
+    opacity: 0;
+    transform: scale(0.6) rotate(-6deg);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.12) rotate(3deg);
+  }
+  100% {
+    transform: scale(1) rotate(0);
+  }
+}

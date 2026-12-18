@@ -15,6 +15,10 @@ export type NoPleadContent = {
   /** 見た目演出フラグ */
   shrinkNo?: boolean
   dogeza?: boolean
+  /** NOボタンがパネル内で逃げる回数 */
+  dodges?: number
+  /** 少し経つと色と場所をこっそり入れ替える罠 */
+  trap?: boolean
 }
 
 function pick<T>(items: readonly T[]): T {
@@ -98,6 +102,7 @@ export function buildNoPlead(stage: number): NoPleadContent | null {
       noLabel: '本当にNO',
       softLabel: '気が変わった',
       softAction: 'yes',
+      dodges: 3,
     }
   }
 
@@ -120,6 +125,7 @@ export function buildNoPlead(stage: number): NoPleadContent | null {
       softLabel: 'やっぱりYES',
       softAction: 'yes',
       shrinkNo: true,
+      trap: true,
     }
   }
 
@@ -144,6 +150,7 @@ export function buildNoPlead(stage: number): NoPleadContent | null {
     softAction: 'yes',
     shrinkNo: true,
     dogeza: true,
+    dodges: 5,
   }
 }
 
@@ -157,4 +164,30 @@ export function yesVisualScale(stage: number): number {
 export function noVisualScale(stage: number): number {
   if (stage < 4) return 1
   return Math.max(0.55, 1 - (stage - 3) * 0.12)
+}
+
+/** パネル内のNOが逃げたときのひとこと */
+const DODGE_QUIPS = [
+  'そっちはダメ〜',
+  'まだ押させないよ',
+  'こっちこっち〜',
+  'NOボタンも逃げるんだよ',
+  'させるか〜！',
+  'ひょいっ',
+] as const
+
+export function pickDodgeQuip(): string {
+  return pick(DODGE_QUIPS)
+}
+
+/** 入れ替えの罠に引っかかったとき */
+const TRAP_LINES = [
+  'やーい、引っかかった〜😜',
+  'それ「やっぱりやめる」だよ〜笑',
+  'よく見て押した？引っかかったね♡',
+  'ふふ、入れ替えといた😏 考え直そ？',
+] as const
+
+export function pickTrapLine(): string {
+  return pick(TRAP_LINES)
 }

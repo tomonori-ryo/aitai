@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { pickFleeTaunt, pickLuckyLine } from '../utils/fleeTaunts'
 import './RunawayButton.css'
 
 type Props = {
@@ -12,6 +13,8 @@ type Props = {
   onCaught?: () => void
   /** 押そうとしたときに稀に捕まる確率（0〜1） */
   luckyRate?: number
+  /** これまでに逃げた回数（セリフの必死度に使う） */
+  fleeCount?: number
 }
 
 const FLEE_COOLDOWN_MS = 90
@@ -30,13 +33,19 @@ export function RunawayButton({
   catchable = false,
   onCaught,
   luckyRate = DEFAULT_LUCKY_CATCH_RATE,
+  fleeCount = 0,
 }: Props) {
+  const fleeCountRef = useRef(fleeCount)
+  useEffect(() => {
+    fleeCountRef.current = fleeCount
+  }, [fleeCount])
   const ref = useRef<HTMLButtonElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const lastFlee = useRef(0)
   const caughtRef = useRef(false)
   /** touchstart 直後の pointer/click 二重発火を抑止 */
   const lastTouchFleeAt = useRef(0)
+  const lastAttemptAt = useRef(0)
   const lastPosRef = useRef<{ x: number; y: number } | null>(null)
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
   const [taunt, setTaunt] = useState('')
@@ -117,8 +126,7 @@ export function RunawayButton({
       lastPosRef.current = next
       setPos(next)
 
-      const lines = ['え？無理〜', '捕まんないよ', 'いやだいやだ', 'こっち来ないで', 'YES一択でしょ']
-      setTaunt(lines[Math.floor(Math.random() * lines.length)])
+      setTaunt(pickFleeTaunt(fleeCountRef.current))
     },
     [],
   )
@@ -129,7 +137,7 @@ export function RunawayButton({
     if (Math.random() >= rate) return false
     caughtRef.current = true
     setLucky(true)
-    setTaunt('あれ…捕まった？')
+    setTaunt(pickLuckyLine())
     window.setTimeout(() => onCaught?.(), 280)
     return true
   }, [catchable, luckyRate, onCaught])
@@ -168,6 +176,13 @@ export function RunawayButton({
     (clientX: number, clientY: number, touch = false) => {
       if (caughtRef.current || catchable) return
       onContact?.()
+      // 1回の押下で pointerdown / click などが重なって発火しても1回と数える
+      const now = performance.now()
+      if (now - lastAttemptAt.current < 80) {
+        flee(clientX, clientY, touch)
+        return
+      }
+      lastAttemptAt.current = now
       if (tryLuckyCatch()) return
       onAttempt()
       flee(clientX, clientY, touch)
@@ -331,7 +346,7 @@ export function RunawayButton({
           className="runaway-taunt"
           style={{
             left: Math.min(
-              (wrapRef.current?.clientWidth ?? 200) - 96,
+              (wrapRef.current?.clientWidth ?? 200) - 180,
               Math.max(8, pos.x + 12),
             ),
             top: Math.max(4, pos.y - 26),

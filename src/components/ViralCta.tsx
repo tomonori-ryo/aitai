@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { startCreateInviteFlow } from '../utils/share'
 import './ViralCta.css'
 
 type Props = {
@@ -11,23 +10,15 @@ type Props = {
 export function ViralCta({ delayMs = 1600 }: Props) {
   const navigate = useNavigate()
   const [visible, setVisible] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
 
   useEffect(() => {
     const timer = window.setTimeout(() => setVisible(true), delayMs)
     return () => window.clearTimeout(timer)
   }, [delayMs])
 
-  const handleCreate = async () => {
-    setLoading(true)
-    setError('')
-    try {
-      await startCreateInviteFlow(navigate)
-    } catch {
-      setError('作成に失敗しました')
-      setLoading(false)
-    }
+  // 一人称などを選べるように、いきなり作らず作成フォームへ
+  const handleCreate = () => {
+    navigate('/')
   }
 
   return (
@@ -40,11 +31,10 @@ export function ViralCta({ delayMs = 1600 }: Props) {
         type="button"
         className="viral-cta-btn"
         onClick={handleCreate}
-        disabled={loading || !visible}
+        disabled={!visible}
       >
-        {loading ? 'つくってる…' : '質問をつくってみる'}
+        質問をつくってみる
       </button>
-      {error && <p className="viral-cta-error">{error}</p>}
     </aside>
   )
 }

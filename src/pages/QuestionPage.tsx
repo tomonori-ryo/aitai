@@ -29,6 +29,7 @@ import {
   type NoPleadContent,
 } from '../utils/noPlead'
 import { playChime, playSad, playSuccess, vibrate } from '../utils/sound'
+import { pickExhaustedLine } from '../utils/fleeTaunts'
 import { buildYesTease, type YesTease } from '../utils/yesTease'
 import './QuestionPage.css'
 
@@ -46,8 +47,8 @@ const PROMPTS = [
   '最後の確認だよ…',
 ]
 
-/** この回数で必ず捕まる。それまでは luckyRate（0.1%）のみ */
-const FLEE_GUARANTEE_AT = 100
+/** この回数で必ず捕まる（根負け）。それまでは luckyRate（0.1%）のみ */
+const FLEE_GUARANTEE_AT = 50
 
 export function QuestionPage({ demo = false }: Props) {
   const { id: questionId } = useParams()
@@ -67,6 +68,7 @@ export function QuestionPage({ demo = false }: Props) {
   const [acceptLine, setAcceptLine] = useState('')
   const [tease, setTease] = useState<YesTease | null>(null)
   const [fakeNoMsg, setFakeNoMsg] = useState('')
+  const [caughtMsg, setCaughtMsg] = useState('')
 
   const shownAtRef = useRef<number | null>(null)
   const touchedNoRef = useRef(false)
@@ -331,6 +333,11 @@ export function QuestionPage({ demo = false }: Props) {
     handleFleeCaught,
   ])
 
+  // 規定回数で根負けしたときのセリフ
+  useEffect(() => {
+    if (fleeCount === FLEE_GUARANTEE_AT) setCaughtMsg(pickExhaustedLine())
+  }, [fleeCount])
+
   const handleYes = () => {
     if (submitting || acceptLine) return
     playChime()
@@ -449,14 +456,20 @@ export function QuestionPage({ demo = false }: Props) {
       <section className="question-stage">
         <p className="brand pulse">{title}</p>
         <p className={`prompt ${fleeCount > 0 || noStage > 0 ? 'is-pressing' : ''}`}>
-          {prompt}
+          {caughtMsg && noStage <= 1 ? caughtMsg : prompt}
         </p>
 
         {acceptLine ? (
           <p className="no-accept">{acceptLine}</p>
         ) : (
           <>
-            <div className={`answer-area ${pleadOpen ? 'is-pleading' : ''}`}>
+            <div
+              className={`answer-area ${pleadOpen ? 'is-pleading' : ''}`}
+              style={{
+                // YES ボタン（高さ約52px）が拡大で上に伸びる分
+                ['--yes-grow' as string]: `${Math.round((yesScale - 1) * 52)}px`,
+              }}
+            >
               <div className="yes-slot">
                 <button
                   type="button"
@@ -483,12 +496,22 @@ export function QuestionPage({ demo = false }: Props) {
                   catchable={catchable}
                   onCaught={handleFleeCaught}
                   luckyRate={0.001}
+                  fleeCount={fleeCount}
                 />
               )}
 
               {pleadOpen && plead && (
                 <NoPleadPanel
+                  key={plead.stage}
                   content={plead}
+                  onDodge={() => {
+                    touchedNoRef.current = true
+                    vibrate(18)
+                  }}
+                  onTrapped={() => {
+                    playChime()
+                    vibrate([30, 30, 30])
+                  }}
                   countdownLeft={countdownLeft}
                   busy={submitting}
                   onPersistNo={advanceNo}
@@ -511,11 +534,6 @@ export function QuestionPage({ demo = false }: Props) {
         )}
 
         {error && <p className="error">{error}</p>}
-        {demo && (
-          <p className="demo-note">
-            ※ デモ：NOは0.1%で捕まるか、{FLEE_GUARANTEE_AT}回目で確定（保存なし）
-          </p>
-        )}
       </section>
     </main>
   )
