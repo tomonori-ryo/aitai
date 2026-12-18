@@ -151,6 +151,8 @@ export function buildNoPlead(stage: number): NoPleadContent | null {
     shrinkNo: true,
     dogeza: true,
     dodges: 5,
+    // 最後の確認でもう一回こっそり入れ替える
+    trap: true,
   }
 }
 
@@ -186,6 +188,8 @@ const TRAP_LINES = [
   'それ「やっぱりやめる」だよ〜笑',
   'よく見て押した？引っかかったね♡',
   'ふふ、入れ替えといた😏 考え直そ？',
+  '最後まで油断しちゃダメだよ〜😜',
+  'また引っかかった？笑 もうYESでよくない？',
 ] as const
 
 export function pickTrapLine(): string {
